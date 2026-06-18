@@ -1,0 +1,26 @@
+# ── Core data ─────────────────────────────────────────────────
+pandas>=2.0
+numpy>=1.24
+pyarrow>=12.0          # Parquet read/write
+requests>=2.31         # all API calls
+beautifulsoup4>=4.12   # eloratings.net scraping
+lxml>=4.9              # faster HTML parser for BeautifulSoup
+
+# ── ML models ─────────────────────────────────────────────────
+scikit-learn>=1.3
+xgboost>=2.0
+lightgbm>=4.0
+
+# ── StatsBomb historical WC xG ────────────────────────────────
+statsbombpy>=1.0
+
+# ── Utilities ─────────────────────────────────────────────────
+python-dotenv>=1.0     # .env file support
+thefuzz>=0.20          # fuzzy team name matching
+python-Levenshtein>=0.21  # speeds up thefuzz significantly
+tqdm>=4.65             # progress bars for long data pulls
+
+# ── Notebooks (optional, comment out if not needed) ───────────
+jupyter>=1.0
+matplotlib>=3.7
+seaborn>=0.12

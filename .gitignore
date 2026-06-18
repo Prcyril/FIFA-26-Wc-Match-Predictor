@@ -1,0 +1,36 @@
+# Secrets — never commit
+config.py
+.env
+
+# Downloaded data (re-fetchable)
+data/raw/*.csv
+data/raw/*.json
+data/processed/
+data/cache/
+
+# Trained models (re-trainable)
+models/group_stage/
+models/knockout/
+models/shootout/
+models/snapshots/
+models/*.pkl
+
+# Python
+*.pyc
+__pycache__/
+*.pyo
+.Python
+
+# Virtual environment
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs
+logs/
+*.log
