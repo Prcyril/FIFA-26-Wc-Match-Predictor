@@ -232,7 +232,7 @@ def _detect_prediction_shifts(
         return []
 
     try:
-        prev_report = json.loads(prev_report_path.read_text())
+        prev_report = json.loads(prev_report_path.read_text()) if prev_report_path.stat().st_size > 0 else {}
         prev_preds  = {
             f"{p['team_a']}|{p['team_b']}": p
             for p in prev_report.get("todays_predictions", [])
@@ -271,7 +271,7 @@ if __name__ == "__main__":
     today         = date.today().isoformat()
     report_path   = REPORTS_DIR / f"{today}.json"
 
-    if report_path.exists():
+    if report_path.exists() and report_path.stat().st_size > 0:
         report = json.loads(report_path.read_text())
         print_daily_report(report)
     else:

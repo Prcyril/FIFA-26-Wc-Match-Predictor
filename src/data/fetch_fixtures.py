@@ -237,8 +237,8 @@ def update_live_results(raw: dict) -> None:
     new_df = pd.DataFrame(finished)
 
     if dest.exists():
-        existing = pd.read_csv(dest)
-        existing_ids = set(existing["match_id"].astype(str))
+        existing = pd.DataFrame() if dest.stat().st_size == 0 else pd.read_csv(dest)
+        existing_ids = set(existing["match_id"].astype(str)) if not existing.empty else set()
         new_df = new_df[~new_df["match_id"].astype(str).isin(existing_ids)]
         if new_df.empty:
             logger.info("Live results already up to date")

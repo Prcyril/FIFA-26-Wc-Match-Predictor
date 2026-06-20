@@ -34,7 +34,7 @@ CURR_RESULTS_PATH = Path(config.PROCESSED_DIR) / "simulation_results.json"
 
 def load_previous_results() -> dict | None:
     """Load simulation results from the previous run (yesterday's)."""
-    if not PREV_RESULTS_PATH.exists():
+    if not PREV_RESULTS_PATH.exists() or PREV_RESULTS_PATH.stat().st_size == 0:
         return None
     return json.loads(PREV_RESULTS_PATH.read_text())
 

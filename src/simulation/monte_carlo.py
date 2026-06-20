@@ -313,7 +313,7 @@ def _save_simulation_results(results: dict) -> None:
 def load_simulation_results() -> dict | None:
     """Load the most recent simulation results."""
     path = Path(config.PROCESSED_DIR) / "simulation_results.json"
-    if not path.exists():
+    if not path.exists() or path.stat().st_size == 0:
         return None
     return json.loads(path.read_text())
 

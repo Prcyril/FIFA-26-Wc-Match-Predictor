@@ -105,7 +105,7 @@ def fetch_squads(force: bool = False) -> dict:
 
     if not config.API_FOOTBALL_KEY:
         logger.warning("API_FOOTBALL_KEY not set — cannot fetch squads")
-        if dest.exists():
+        if dest.exists() and dest.stat().st_size > 0:
             return json.loads(dest.read_text())
         return {}
 
@@ -201,8 +201,8 @@ def get_squad(team: str, squads_data: dict | None = None) -> list[dict]:
     """
     if squads_data is None:
         dest = Path(config.RAW_DIR) / "wc_2026_squads.json"
-        if not dest.exists():
-            logger.warning(f"Squad cache not found at {dest}")
+        if not dest.exists() or dest.stat().st_size == 0:
+            logger.warning(f"Squad cache not found or empty at {dest}")
             return []
         squads_data = json.loads(dest.read_text())
 

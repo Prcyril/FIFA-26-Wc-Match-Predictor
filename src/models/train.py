@@ -264,6 +264,7 @@ def train_models(
     # but XGBoost requires sample_weight passed to fit() instead
     from sklearn.utils.class_weight import compute_sample_weight
     sample_weights = compute_sample_weight("balanced", y)
+    sample_weights = 1 + (sample_weights - 1) * 0.5  # softer correction — full "balanced" overcorrects draws
 
     for name, model in models.items():
         logger.info(f"  Training {name} ...")
@@ -331,8 +332,8 @@ def load_feature_columns() -> list[str]:
     """Load saved feature column names."""
     import json
     path = Path(config.MODELS_DIR) / "feature_columns.json"
-    if not path.exists():
-        raise FileNotFoundError("feature_columns.json not found — run training first")
+    if not path.exists() or path.stat().st_size == 0:
+        raise FileNotFoundError("feature_columns.json not found or empty — run training first")
     return json.loads(path.read_text())
 
 

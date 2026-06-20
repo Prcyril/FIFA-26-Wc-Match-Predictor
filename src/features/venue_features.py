@@ -203,8 +203,8 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def load_venue_metadata() -> dict:
     """Load venue metadata from static JSON."""
     path = Path(config.RAW_DIR) / "venue_metadata.json"
-    if not path.exists():
-        logger.warning("venue_metadata.json not found")
+    if not path.exists() or path.stat().st_size == 0:
+        logger.warning("venue_metadata.json not found or empty")
         return {}
     return json.loads(path.read_text())
 

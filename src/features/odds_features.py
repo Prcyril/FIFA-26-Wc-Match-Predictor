@@ -174,7 +174,7 @@ if __name__ == "__main__":
         for k, v in f.items():
             print(f"    {k}: {v}")
     else:
-        cache = json.loads(cache_path.read_text())
+        cache = json.loads(cache_path.read_text()) if cache_path.stat().st_size > 0 else {}
         print(f"  Cached entries: {len(cache)}")
         for key, entry in list(cache.items())[:3]:
             print(f"\n  {key}:")

@@ -154,7 +154,7 @@ def run_daily_pipeline(
         if yesterdays_results:
             # Load odds cache for classification
             odds_cache_path = Path(config.CACHE_DIR) / "odds_cache.json"
-            odds_cache = json.loads(odds_cache_path.read_text()) if odds_cache_path.exists() else {}
+            odds_cache = (json.loads(odds_cache_path.read_text()) if odds_cache_path.exists() and odds_cache_path.stat().st_size > 0 else {})
 
             yesterdays_classifications = classify_matchday(
                 yesterdays_results, xg_data, odds_cache, elo_state

@@ -182,7 +182,7 @@ def fetch_live_xg(fixture_id: int) -> dict | None:
         return None
 
     cache_path = Path(config.CACHE_DIR) / "xg_cache.json"
-    cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+    cache = json.loads(cache_path.read_text()) if cache_path.exists() and cache_path.stat().st_size > 0 else {}
 
     key = str(fixture_id)
     if key in cache:

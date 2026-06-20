@@ -32,9 +32,13 @@ logger = logging.getLogger(__name__)
 def load_group_standings() -> dict:
     """Load current group standings from state file."""
     path = Path(config.PROCESSED_DIR) / "group_standings.json"
-    if not path.exists():
+    if not path.exists() or path.stat().st_size == 0:
         return {}
-    return json.loads(path.read_text())
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError:
+        logger.warning(f"group_standings.json is corrupt — returning empty standings")
+        return {}
 
 
 def save_group_standings(standings: dict) -> None:
@@ -219,7 +223,7 @@ def update_group_standings(
 
     all_results = list(match_results)  # start with new results
 
-    if live_results_path.exists():
+    if live_results_path.exists() and live_results_path.stat().st_size > 0:
         try:
             existing_df = pd.read_csv(live_results_path)
             existing_list = existing_df.to_dict("records")

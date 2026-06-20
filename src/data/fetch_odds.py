@@ -6,11 +6,16 @@ Fetches pre-match bookmaker odds from OddsPapi.
 Why OddsPapi:
   - Free tier, cooldown-based (not credit-budget)
   - Includes Pinnacle (sharpest bookmaker — our calibration benchmark)
-  - 350+ bookmakers, 1X2 + BTTS + totals markets
 
-Endpoints:
-  GET /v4/sports/soccer/odds        → today's pre-match odds
-  GET /v4/sports/soccer/historical  → historical closing odds
+API facts (verified against live docs + test calls):
+  - Base URL: https://api.oddspapi.io
+  - Auth: apiKey as query parameter (NOT a Bearer header)
+  - Fixtures with team names: GET /v4/fixtures?tournamentId=16
+  - Odds: GET /v4/odds-by-tournaments?tournamentIds=16&bookmaker=<name>
+    → requires exactly one bookmaker per call
+  - WC 2026 tournament ID: 16 (slug: world-cup, international category)
+  - Market 101 = 1X2 moneyline; outcome 101=home, 102=draw, 103=away
+  - Price lives at: markets['101']['outcomes']['<id>']['players']['0']['price']
 
 Output:
   data/cache/odds_cache.json  — timestamped cache, keyed by match_id
@@ -40,32 +45,29 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 
-BASE_URL = "https://api.oddspapi.io"
-
-# Markets we pull (OddsPapi market slugs)
-MARKETS = ["h2h", "totals", "btts"]
-
-# Bookmakers we specifically track
-PINNACLE_NAME = "Pinnacle"
-TARGET_BOOKMAKERS = {"Pinnacle", "Bet365", "William Hill", "Betfair"}
-
-
-def _headers() -> dict:
-    key = config.ODDSPAPI_KEY
-    if not key:
-        raise ValueError("ODDSPAPI_KEY not set in config")
-    return {"Authorization": f"Bearer {key}"}
+BASE_URL         = "https://api.oddspapi.io"
+WC_TOURNAMENT_ID = 16          # OddsPapi ID for FIFA World Cup (slug: world-cup)
+MARKET_1X2       = "101"       # moneyline market ID
+OUTCOME_HOME     = "101"       # home win outcome ID
+OUTCOME_DRAW     = "102"       # draw outcome ID
+OUTCOME_AWAY     = "103"       # away win outcome ID
+PINNACLE_SLUG    = "pinnacle"
+TARGET_BOOKMAKERS = ["pinnacle", "bet365"]   # fetch one at a time; pinnacle is primary
 
 
-def _get(endpoint: str, params: dict | None = None) -> dict | None:
-    """GET with cooldown. Returns None on failure."""
+def _get(endpoint: str, params: dict | None = None) -> dict | list | None:
+    """GET with cooldown and apiKey auth. Returns parsed JSON or None on failure."""
     if not config.ODDSPAPI_KEY:
         logger.warning("ODDSPAPI_KEY not set — skipping odds fetch")
         return None
 
     url = f"{BASE_URL}{endpoint}"
+    all_params = {"apiKey": config.ODDSPAPI_KEY}
+    if params:
+        all_params.update(params)
+
     try:
-        resp = requests.get(url, headers=_headers(), params=params, timeout=15)
+        resp = requests.get(url, params=all_params, timeout=15)
         resp.raise_for_status()
         time.sleep(config.ODDSPAPI_COOLDOWN)
         return resp.json()
@@ -76,7 +78,7 @@ def _get(endpoint: str, params: dict | None = None) -> dict | None:
 
 def _load_cache() -> dict:
     dest = Path(config.CACHE_DIR) / "odds_cache.json"
-    if dest.exists():
+    if dest.exists() and dest.stat().st_size > 0:
         return json.loads(dest.read_text())
     return {}
 
@@ -89,11 +91,9 @@ def _save_cache(cache: dict) -> None:
 
 def odds_to_implied_prob(home_odds: float, draw_odds: float, away_odds: float) -> dict:
     """
-    Convert decimal odds to implied probabilities, removing the bookmaker vig
-    via basic normalisation.
+    Convert decimal odds to vig-removed implied probabilities.
 
-    Example:
-        home=2.1, draw=3.4, away=3.6
+    Example: home=2.1, draw=3.4, away=3.6
         raw = [0.476, 0.294, 0.278] → sum = 1.048 (4.8% vig)
         normalised = [0.454, 0.281, 0.265] → sum = 1.000
     """
@@ -116,92 +116,90 @@ def odds_to_implied_prob(home_odds: float, draw_odds: float, away_odds: float) -
         }
 
 
-def parse_odds_response(data: dict) -> list[dict]:
-    """
-    Parse OddsPapi response into a clean list of per-match odds dicts.
+def _extract_1x2_price(markets: dict, outcome_id: str) -> float | None:
+    """Extract a single price from the nested OddsPapi market structure."""
+    try:
+        return markets[MARKET_1X2]["outcomes"][outcome_id]["players"]["0"]["price"]
+    except (KeyError, TypeError):
+        return None
 
-    Returns list of dicts with keys:
-        match_id, home_team, away_team, date,
-        implied_prob_home, implied_prob_draw, implied_prob_away, vig,
-        pinnacle_prob_home, pinnacle_prob_draw, pinnacle_prob_away,
-        market_confidence, bookmakers_count
+
+def fetch_wc_fixtures() -> dict[str, dict]:
+    """
+    Fetch all WC 2026 fixtures from OddsPapi with team names.
+
+    Returns dict of fixtureId → {home_team, away_team, date, fixtureId}
     """
     from src.data.team_names import normalise
 
-    results = []
-    for event in data.get("data", []):
-        home_team = normalise(event.get("home_team", ""))
-        away_team = normalise(event.get("away_team", ""))
-        event_date = event.get("commence_time", "")[:10]
+    data = _get("/v4/fixtures", params={"tournamentId": WC_TOURNAMENT_ID})
+    if not data:
+        return {}
 
-        bookmakers = event.get("bookmakers", [])
-        if not bookmakers:
+    fixtures = data if isinstance(data, list) else data.get("data", [])
+    result = {}
+    for f in fixtures:
+        fid        = f.get("fixtureId")
+        home_name  = f.get("participant1Name", "")
+        away_name  = f.get("participant2Name", "")
+        start_time = f.get("startTime", "")
+        match_date = start_time[:10] if start_time else ""
+
+        if fid and home_name and away_name:
+            result[fid] = {
+                "fixtureId":  fid,
+                "home_team":  normalise(home_name),
+                "away_team":  normalise(away_name),
+                "date":       match_date,
+            }
+
+    logger.info(f"Loaded {len(result)} WC fixtures from OddsPapi")
+    return result
+
+
+def fetch_odds_for_bookmaker(bookmaker: str) -> dict[str, dict]:
+    """
+    Fetch 1X2 odds for WC 2026 from a single bookmaker.
+
+    Returns dict of fixtureId → {home_odds, draw_odds, away_odds}
+    """
+    data = _get(
+        "/v4/odds-by-tournaments",
+        params={
+            "tournamentIds": WC_TOURNAMENT_ID,
+            "bookmaker":     bookmaker,
+        }
+    )
+    if not data:
+        return {}
+
+    fixtures = data if isinstance(data, list) else data.get("data", [])
+    result = {}
+    for f in fixtures:
+        fid     = f.get("fixtureId")
+        markets = f.get("bookmakerOdds", {}).get(bookmaker, {}).get("markets", {})
+
+        if MARKET_1X2 not in markets:
             continue
 
-        # Collect all 1X2 (h2h) markets
-        all_home_odds, all_draw_odds, all_away_odds = [], [], []
-        pinnacle_home = pinnacle_draw = pinnacle_away = None
+        home_odds = _extract_1x2_price(markets, OUTCOME_HOME)
+        draw_odds = _extract_1x2_price(markets, OUTCOME_DRAW)
+        away_odds = _extract_1x2_price(markets, OUTCOME_AWAY)
 
-        for bm in bookmakers:
-            bm_name = bm.get("title", "")
-            for market in bm.get("markets", []):
-                if market.get("key") != "h2h":
-                    continue
-                outcomes = {o["name"]: o["price"] for o in market.get("outcomes", [])}
-                h = outcomes.get(event.get("home_team"))
-                d = outcomes.get("Draw")
-                a = outcomes.get(event.get("away_team"))
+        if home_odds and draw_odds and away_odds:
+            result[fid] = {
+                "home_odds": home_odds,
+                "draw_odds": draw_odds,
+                "away_odds": away_odds,
+            }
 
-                if h and d and a:
-                    all_home_odds.append(h)
-                    all_draw_odds.append(d)
-                    all_away_odds.append(a)
-
-                    if bm_name == PINNACLE_NAME:
-                        pinnacle_home = h
-                        pinnacle_draw = d
-                        pinnacle_away = a
-
-        if not all_home_odds:
-            continue
-
-        # Market consensus: median odds across all bookmakers
-        import statistics
-        med_home = statistics.median(all_home_odds)
-        med_draw = statistics.median(all_draw_odds)
-        med_away = statistics.median(all_away_odds)
-
-        probs = odds_to_implied_prob(med_home, med_draw, med_away)
-        pinnacle_probs = (
-            odds_to_implied_prob(pinnacle_home, pinnacle_draw, pinnacle_away)
-            if pinnacle_home else {}
-        )
-
-        # Market confidence: inverse of spread width (tighter = more confident)
-        spread_width = max(all_home_odds) - min(all_home_odds)
-        market_confidence = 1 / (spread_width + 0.01)  # avoid div by zero
-
-        results.append({
-            "match_id":             event.get("id"),
-            "home_team":            home_team,
-            "away_team":            away_team,
-            "date":                 event_date,
-            **probs,
-            "pinnacle_prob_home":   pinnacle_probs.get("implied_prob_home"),
-            "pinnacle_prob_draw":   pinnacle_probs.get("implied_prob_draw"),
-            "pinnacle_prob_away":   pinnacle_probs.get("implied_prob_away"),
-            "market_confidence":    round(market_confidence, 4),
-            "bookmakers_count":     len(bookmakers),
-            "has_pinnacle":         pinnacle_home is not None,
-            "fetched_at":           datetime.now(timezone.utc).isoformat(),
-        })
-
-    return results
+    logger.info(f"  {bookmaker}: {len(result)} fixtures with 1X2 odds")
+    return result
 
 
 def fetch_todays_odds(target_date: str | None = None) -> list[dict]:
     """
-    Fetch pre-match odds for today's (or a specific date's) WC matches.
+    Fetch pre-match Pinnacle odds for today's (or a specific date's) WC matches.
 
     Parameters
     ----------
@@ -214,39 +212,60 @@ def fetch_todays_odds(target_date: str | None = None) -> list[dict]:
         return []
 
     target_date = target_date or date.today().isoformat()
-    logger.info(f"Fetching WC 2026 odds for {target_date} ...")
+    logger.info(f"Fetching WC 2026 Pinnacle odds for {target_date} ...")
 
-    data = _get(
-        "/v4/sports/soccer/odds",
-        params={
-            "tournamentName": "World Cup",
-            "markets":        ",".join(MARKETS),
-            "date":           target_date,
-        }
-    )
-
-    if not data:
-        logger.warning(f"No odds data returned for {target_date}")
+    # Step 1: get fixture metadata (team names + dates)
+    fixture_map = fetch_wc_fixtures()
+    if not fixture_map:
+        logger.warning("Could not fetch fixture list from OddsPapi")
         return []
 
-    parsed = parse_odds_response(data)
-    logger.info(f"Parsed odds for {len(parsed)} matches")
+    # Step 2: get Pinnacle 1X2 odds
+    pinnacle_odds = fetch_odds_for_bookmaker(PINNACLE_SLUG)
+
+    # Step 3: assemble per-match results for the target date
+    results = []
+    for fid, fixture in fixture_map.items():
+        if fixture["date"] != target_date:
+            continue
+
+        pin = pinnacle_odds.get(fid)
+        if not pin:
+            continue
+
+        probs = odds_to_implied_prob(pin["home_odds"], pin["draw_odds"], pin["away_odds"])
+        spread_width = pin["home_odds"] - pin["away_odds"]
+        market_confidence = 1 / (abs(spread_width) + 0.01)
+
+        results.append({
+            "match_id":           fid,
+            "home_team":          fixture["home_team"],
+            "away_team":          fixture["away_team"],
+            "date":               fixture["date"],
+            **probs,
+            "pinnacle_prob_home": probs["implied_prob_home"],
+            "pinnacle_prob_draw": probs["implied_prob_draw"],
+            "pinnacle_prob_away": probs["implied_prob_away"],
+            "market_confidence":  round(market_confidence, 4),
+            "bookmakers_count":   1,
+            "has_pinnacle":       True,
+            "fetched_at":         datetime.now(timezone.utc).isoformat(),
+        })
+
+    logger.info(f"Parsed Pinnacle odds for {len(results)} matches on {target_date}")
 
     # Update cache
     cache = _load_cache()
-    for entry in parsed:
+    for entry in results:
         key = f"{entry['date']}_{entry['home_team']}_vs_{entry['away_team']}"
         cache[key] = entry
     _save_cache(cache)
 
-    return parsed
+    return results
 
 
 def get_cached_odds(home_team: str, away_team: str, match_date: str) -> dict | None:
-    """
-    Retrieve cached odds for a specific match.
-    Returns None if not in cache.
-    """
+    """Retrieve cached odds for a specific match. Returns None if not in cache."""
     cache = _load_cache()
     key = f"{match_date}_{home_team}_vs_{away_team}"
     return cache.get(key)
@@ -261,11 +280,7 @@ def compute_market_disagreement(
     """
     Compare our model's probabilities against Pinnacle's sharp line.
 
-    Returns
-    -------
-    dict with:
-        disagreement_home, disagreement_draw, disagreement_away,
-        max_disagreement, flagged  (True if max > threshold)
+    Returns dict with disagreement per outcome and a flagged bool.
     """
     if not odds_data or not odds_data.get("has_pinnacle"):
         return {
@@ -303,11 +318,10 @@ if __name__ == "__main__":
     print(f"Odds fetched: {len(odds)} matches")
     print(f"{'─'*60}")
     for o in odds:
-        pinnacle_note = " [Pinnacle ✓]" if o.get("has_pinnacle") else ""
         print(
             f"  {o['home_team']} vs {o['away_team']}  |  "
             f"H:{o['implied_prob_home']:.0%} "
             f"D:{o['implied_prob_draw']:.0%} "
             f"A:{o['implied_prob_away']:.0%}"
-            f"{pinnacle_note}"
+            " [Pinnacle ✓]"
         )

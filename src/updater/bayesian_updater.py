@@ -64,8 +64,8 @@ def get_prior_sigma(team: str) -> float:
 def load_team_beliefs() -> dict[str, dict]:
     """Load team belief distributions from state file."""
     path = Path(config.PROCESSED_DIR) / "team_beliefs.json"
-    if not path.exists():
-        logger.warning("team_beliefs.json not found — returning empty beliefs")
+    if not path.exists() or path.stat().st_size == 0:
+        logger.warning("team_beliefs.json not found or empty — returning empty beliefs")
         return {}
     return json.loads(path.read_text())
 

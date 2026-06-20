@@ -36,7 +36,7 @@ PERFORMANCE_LOG_PATH = Path(config.PROCESSED_DIR) / "performance_log.json"
 
 def load_performance_log() -> list[dict]:
     """Load all performance log entries."""
-    if not PERFORMANCE_LOG_PATH.exists():
+    if not PERFORMANCE_LOG_PATH.exists() or PERFORMANCE_LOG_PATH.stat().st_size == 0:
         return []
     return json.loads(PERFORMANCE_LOG_PATH.read_text())
 
