@@ -175,6 +175,10 @@ def run_simulations(
     logger.info(f"Running {n_simulations:,} simulations ...")
     log_every = max(1, n_simulations // 10)
 
+    # Shared feature cache: (team_a, team_b, stage) → feature dict
+    # Populated on first use and reused across all simulations.
+    feature_cache: dict = {}
+
     for sim_i in range(n_simulations):
         if (sim_i + 1) % log_every == 0:
             logger.info(f"  Simulation {sim_i + 1:,}/{n_simulations:,} ...")
@@ -187,6 +191,7 @@ def run_simulations(
                 elo_state=elo_state,
                 squad_data=squad_data,
                 venue_meta=venue_meta,
+                feature_cache=feature_cache,
             )
 
             qualified, _ = get_qualifiers_from_groups(group_results)
@@ -208,6 +213,7 @@ def run_simulations(
                 r32_fixtures, predict_fn, shootout_fn, rng, "r32",
                 df=df, shootouts_df=shootouts_df,
                 elo_state=elo_state, squad_data=squad_data, venue_meta=venue_meta,
+                feature_cache=feature_cache,
             )
             for t in r32_winners:
                 round_counts[t]["r16"] += 1
@@ -218,6 +224,7 @@ def run_simulations(
                 r16_fixtures, predict_fn, shootout_fn, rng, "r16",
                 df=df, shootouts_df=shootouts_df,
                 elo_state=elo_state, squad_data=squad_data, venue_meta=venue_meta,
+                feature_cache=feature_cache,
             )
             for t in r16_winners:
                 round_counts[t]["qf"] += 1
@@ -228,6 +235,7 @@ def run_simulations(
                 qf_fixtures, predict_fn, shootout_fn, rng, "qf",
                 df=df, shootouts_df=shootouts_df,
                 elo_state=elo_state, squad_data=squad_data, venue_meta=venue_meta,
+                feature_cache=feature_cache,
             )
             for t in qf_winners:
                 round_counts[t]["sf"] += 1
@@ -238,6 +246,7 @@ def run_simulations(
                 sf_fixtures, predict_fn, shootout_fn, rng, "sf",
                 df=df, shootouts_df=shootouts_df,
                 elo_state=elo_state, squad_data=squad_data, venue_meta=venue_meta,
+                feature_cache=feature_cache,
             )
             for t in sf_winners:
                 round_counts[t]["final"] += 1
@@ -252,6 +261,7 @@ def run_simulations(
                     [(finalist_a, finalist_b)], predict_fn, shootout_fn, rng, "final",
                     df=df, shootouts_df=shootouts_df,
                     elo_state=elo_state, squad_data=squad_data, venue_meta=venue_meta,
+                    feature_cache=feature_cache,
                 )
                 if final_result:
                     champion = final_result[0]

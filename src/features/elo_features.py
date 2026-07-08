@@ -28,6 +28,8 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
+
+_warned_missing_elo: set[str] = set()
 import pandas as pd
 
 ROOT = Path(__file__).parent.parent.parent
@@ -90,7 +92,9 @@ def get_elo(team: str, elo_state: dict[str, float] | None = None) -> float:
         elo_state = load_elo_state()
     val = elo_state.get(team)
     if val is None:
-        logger.warning(f"No ELO for '{team}' — using neutral prior 1750")
+        if team not in _warned_missing_elo:
+            logger.warning(f"No ELO for '{team}' — using neutral prior 1750")
+            _warned_missing_elo.add(team)
         return 1750.0
     return float(val)
 

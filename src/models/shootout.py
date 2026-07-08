@@ -166,7 +166,7 @@ def save_shootout_model(records: dict) -> None:
 def load_shootout_model() -> dict:
     """Load saved shootout records."""
     path = Path(config.MODELS_DIR) / "shootout" / "shootout_model.pkl"
-    if not path.exists():
+    if not path.exists() or path.stat().st_size == 0:
         logger.warning("Shootout model not found — using 50/50 priors")
         return {}
     with open(path, "rb") as f:

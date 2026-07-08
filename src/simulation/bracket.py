@@ -99,6 +99,7 @@ def simulate_group_stage(
     elo_state: dict | None = None,
     squad_data: dict | None = None,
     venue_meta: dict | None = None,
+    feature_cache: dict | None = None,
 ) -> dict[str, dict]:
     """
     Simulate the entire group stage.
@@ -134,18 +135,24 @@ def simulate_group_stage(
         for i, team_a in enumerate(teams):
             for team_b in teams[i+1:]:
                 try:
-                    features = build_match_features(
-                        df=df,
-                        shootouts_df=shootouts_df,
-                        team_a=team_a,
-                        team_b=team_b,
-                        match_date=pd.Timestamp("2026-06-15"),
-                        stage_raw="GROUP_STAGE",
-                        group_game_num=1,
-                        elo_state=elo_state,
-                        squad_data=squad_data,
-                        venue_metadata=venue_meta,
-                    )
+                    cache_key = (team_a, team_b, "GROUP_STAGE")
+                    if feature_cache is not None and cache_key in feature_cache:
+                        features = feature_cache[cache_key]
+                    else:
+                        features = build_match_features(
+                            df=df,
+                            shootouts_df=shootouts_df,
+                            team_a=team_a,
+                            team_b=team_b,
+                            match_date=pd.Timestamp("2026-06-15"),
+                            stage_raw="GROUP_STAGE",
+                            group_game_num=1,
+                            elo_state=elo_state,
+                            squad_data=squad_data,
+                            venue_metadata=venue_meta,
+                        )
+                        if feature_cache is not None:
+                            feature_cache[cache_key] = features
                     ph, pd_, pa = predict_fn(features)
                 except Exception:
                     ph, pd_, pa = 0.40, 0.25, 0.35
@@ -256,6 +263,7 @@ def simulate_knockout_round(
     elo_state: dict | None = None,
     squad_data: dict | None = None,
     venue_meta: dict | None = None,
+    feature_cache: dict | None = None,
 ) -> list[str]:
     """
     Simulate a single knockout round.
@@ -280,18 +288,24 @@ def simulate_knockout_round(
             continue
 
         try:
-            features = build_match_features(
-                df=df,
-                shootouts_df=shootouts_df,
-                team_a=team_a,
-                team_b=team_b,
-                match_date=pd.Timestamp("2026-07-01"),
-                stage_raw=stage.upper(),
-                group_game_num=0,
-                elo_state=elo_state,
-                squad_data=squad_data,
-                venue_metadata=venue_meta,
-            )
+            cache_key = (team_a, team_b, stage.upper())
+            if feature_cache is not None and cache_key in feature_cache:
+                features = feature_cache[cache_key]
+            else:
+                features = build_match_features(
+                    df=df,
+                    shootouts_df=shootouts_df,
+                    team_a=team_a,
+                    team_b=team_b,
+                    match_date=pd.Timestamp("2026-07-01"),
+                    stage_raw=stage.upper(),
+                    group_game_num=0,
+                    elo_state=elo_state,
+                    squad_data=squad_data,
+                    venue_metadata=venue_meta,
+                )
+                if feature_cache is not None:
+                    feature_cache[cache_key] = features
             ph, pd_, pa = predict_fn(features)
         except Exception:
             features = {}

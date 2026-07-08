@@ -28,7 +28,7 @@ import pandas as pd
 
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
-from src.config_loader import config
+import config_template as config
 
 from src.models.train     import load_models, load_feature_columns, OUTCOME_LABELS
 from src.models.ensemble  import stack_predictions, load_meta_learner
@@ -37,8 +37,65 @@ from src.models.calibrate import (
     get_prediction_confidence_interval,
 )
 from src.features.odds_features import compute_market_disagreement
+from src.models.shootout import predict_shootout_winner, load_shootout_model
 
 logger = logging.getLogger(__name__)
+
+# Shootout records — loaded once on first knockout prediction
+_SHOOTOUT_RECORDS: dict | None = None
+
+def _get_shootout_records() -> dict:
+    global _SHOOTOUT_RECORDS
+    if _SHOOTOUT_RECORDS is None:
+        _SHOOTOUT_RECORDS = load_shootout_model()
+    return _SHOOTOUT_RECORDS
+
+
+def _compute_et_penalties(
+    team_a: str,
+    team_b: str,
+    prob_home: float,
+    prob_draw: float,
+    prob_away: float,
+) -> dict:
+    """
+    For knockout matches: redistribute draw probability via shootout model.
+
+    A draw at 90 minutes goes to extra time then penalties.
+    We use historical shootout win rates (Bayesian-shrunk) to split
+    the draw probability between the two teams.
+
+    Returns dict with:
+        prob_home_win_et   : P(team_a wins including ET/penalties)
+        prob_away_win_et   : P(team_b wins including ET/penalties)
+        shootout_win_prob_a: P(team_a wins if it goes to shootout)
+        et_note            : human-readable note
+    """
+    records = _get_shootout_records()
+    rec_a   = records.get(team_a, {"win_rate": 0.5, "experience": 0})
+    rec_b   = records.get(team_b, {"win_rate": 0.5, "experience": 0})
+
+    feat = {
+        "shootout_win_rate_a":   rec_a["win_rate"],
+        "shootout_win_rate_b":   rec_b["win_rate"],
+        "shootout_experience_a": rec_a["experience"],
+        "shootout_experience_b": rec_b["experience"],
+    }
+    so = predict_shootout_winner(team_a, team_b, feat)
+    so_prob_a = so["shootout_win_prob_a"]
+    so_prob_b = so["shootout_win_prob_b"]
+
+    # Redistribute draw probability through shootout
+    prob_home_et = prob_home + prob_draw * so_prob_a
+    prob_away_et = prob_away + prob_draw * so_prob_b
+
+    return {
+        "prob_home_win_et":    round(prob_home_et, 4),
+        "prob_away_win_et":    round(prob_away_et, 4),
+        "shootout_win_prob_a": round(so_prob_a, 4),
+        "shootout_win_prob_b": round(so_prob_b, 4),
+        "shootout_method":     so["method"],
+    }
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s  %(levelname)-8s  %(message)s",
@@ -146,6 +203,19 @@ def predict_match(
     )
     result.update(disagreement)
 
+    # ET/penalties for knockout matches
+    is_knockout = bool(features.get("stage_knockout", 0))
+    if is_knockout and prob_draw > 0:
+        team_a_name = features.get("team_a", "")
+        team_b_name = features.get("team_b", "")
+        et = _compute_et_penalties(team_a_name, team_b_name, prob_home, prob_draw, prob_away)
+        result.update(et)
+        # Predicted winner including ET/penalties
+        if et["prob_home_win_et"] >= et["prob_away_win_et"]:
+            result["predicted_winner_et"] = team_a_name
+        else:
+            result["predicted_winner_et"] = team_b_name
+
     return result
 
 
@@ -244,6 +314,24 @@ def format_prediction_report(pred: dict) -> str:
         f"",
         f"  Prediction: {outcome_str}  [{tier}]{ci_str}{flag_str}",
     ]
+
+    # ET/penalties block for knockout matches
+    prob_home_et = pred.get("prob_home_win_et")
+    prob_away_et = pred.get("prob_away_win_et")
+    if prob_home_et is not None and prob_away_et is not None:
+        winner_et = pred.get("predicted_winner_et", "?")
+        so_method = pred.get("shootout_method", "")
+        so_prob_a = pred.get("shootout_win_prob_a", 0.5)
+        lines += [
+            f"",
+            f"  {'─'*48}",
+            f"  Including ET / Penalties:",
+            f"  {team_a+' WIN':<15} {prob_home_et:.0%}",
+            f"  {team_b+' WIN':<15} {prob_away_et:.0%}",
+            f"  ↳ If penalties: {team_a} {so_prob_a:.0%} / {team_b} {1-so_prob_a:.0%}  [{so_method}]",
+            f"  Advances: {winner_et}",
+        ]
+
     return "\n".join(lines)
 
 
